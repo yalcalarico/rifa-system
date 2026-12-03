@@ -1,0 +1,74 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function admin() { return request.auth != null && get(/databases/$(database)/documents/rifaV1/data/admins/$(request.auth.uid)).data.enabled == true; }
+  function text(v,max) { return v is string && v.size() <= max; }
+  function validRaffle(d) {
+   return d.keys().hasOnly(['title','cause','price','start','end','date','rules','alias','whatsapp','prizes','status'])
+    && text(d.title,120) && d.title.size()>0 && text(d.cause,500) && d.cause.size()>0
+    && d.price is int && d.price>0 && d.price<=100000000
+    && d.start is int && d.end is int && d.start>=0 && d.end<=999 && d.end>=d.start && d.end-d.start<300
+    && text(d.date,500) && d.date.size()>0 && text(d.rules,4000) && d.rules.size()>0
+    && text(d.alias,100) && text(d.whatsapp,15) && (d.whatsapp=='' || d.whatsapp.matches('[0-9]{10,15}'))
+    && d.prizes is list && d.prizes.size()>0 && d.prizes.size()<=10 && d.status in ['open','closed'];
+  }
+  match /rifaV1/data/admins/{uid} { allow get: if request.auth!=null && (request.auth.uid==uid || admin()); }
+  match /rifaV1/data/raffles/{r} {
+   allow read: if true;
+   allow create: if admin() && validRaffle(request.resource.data);
+   // Published metadata is immutable; corrections require a reviewed console operation.
+   allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && validRaffle(request.resource.data);
+   function parent() { return getAfter(/databases/$(database)/documents/rifaV1/data/raffles/$(r)).data; }
+   function ticket(n) { return getAfter(/databases/$(database)/documents/rifaV1/data/raffles/$(r)/numbers/$(n)).data; }
+   function record(e) { return getAfter(/databases/$(database)/documents/rifaV1/data/raffles/$(r)/audit/$(e)).data; }
+   function validEntry(d) {
+    return d.number is int && text(d.name,120) && text(d.contact,120) && text(d.reference,200) && text(d.note,500)
+     && d.actor==request.auth.uid && d.updatedAt==request.time && d.revision is int && d.revision>0
+     && text(d.eventId,100) && d.eventId.size()>0 && d.status in ['available','confirmed']
+     && (d.status=='confirmed' ? d.name.size()>0 : d.name=='' && d.contact=='' && d.reference=='');
+   }
+   match /numbers/{n} {
+    allow read: if true;
+    allow create: if admin() && !exists(/databases/$(database)/documents/rifaV1/data/raffles/$(r))
+     && request.resource.data.keys().hasOnly(['number','status','revision','lastEventId'])
+     && request.resource.data.number is int && n==string(request.resource.data.number)
+     && request.resource.data.number>=parent().start && request.resource.data.number<=parent().end
+     && request.resource.data.status=='available' && request.resource.data.revision==0 && request.resource.data.lastEventId=='';
+    allow update: if admin() && parent().status=='open'
+     && request.resource.data.keys().hasOnly(['number','status','revision','lastEventId','updatedAt'])
+     && request.resource.data.number==resource.data.number
+     && request.resource.data.revision==resource.data.revision+1
+     && request.resource.data.updatedAt==request.time
+     && request.resource.data.status in ['available','confirmed'] && request.resource.data.status!=resource.data.status
+     && record(request.resource.data.lastEventId).number==resource.data.number
+     && record(request.resource.data.lastEventId).revision==request.resource.data.revision
+     && record(request.resource.data.lastEventId).updatedAt==request.time
+     && getAfter(/databases/$(database)/documents/rifaV1/data/raffles/$(r)/entries/$(n)).data.eventId==request.resource.data.lastEventId;
+   }
+   match /entries/{n} {
+    allow read: if admin();
+    allow create,update: if admin() && parent().status=='open' && validEntry(request.resource.data)
+     && request.resource.data.keys().hasOnly(['number','name','contact','reference','note','actor','status','revision','eventId','updatedAt'])
+     && n==string(request.resource.data.number)
+     && ticket(n).status==request.resource.data.status && ticket(n).revision==request.resource.data.revision
+     && ticket(n).lastEventId==request.resource.data.eventId && ticket(n).updatedAt==request.time
+     && record(request.resource.data.eventId).diff(request.resource.data).affectedKeys().hasOnly(['before','reason']);
+   }
+   match /audit/{e} {
+    allow read: if admin();
+    allow create: if admin() && parent().status=='open'
+     && request.resource.data.keys().hasOnly(['number','name','contact','reference','note','actor','status','revision','eventId','updatedAt','before','reason'])
+     && validEntry(request.resource.data) && request.resource.data.eventId==e
+     && text(request.resource.data.reason,300)
+     && request.resource.data.before in ['available','confirmed']
+     && request.resource.data.before!=request.resource.data.status
+     && (request.resource.data.status=='confirmed' || request.resource.data.reason.size()>0)
+     && get(/databases/$(database)/documents/rifaV1/data/raffles/$(r)/numbers/$(string(request.resource.data.number))).data.status==request.resource.data.before
+     && get(/databases/$(database)/documents/rifaV1/data/raffles/$(r)/numbers/$(string(request.resource.data.number))).data.revision+1==request.resource.data.revision
+     && ticket(string(request.resource.data.number)).lastEventId==e
+     && ticket(string(request.resource.data.number)).updatedAt==request.time
+     && getAfter(/databases/$(database)/documents/rifaV1/data/raffles/$(r)/entries/$(string(request.resource.data.number))).data.eventId==e;
+   }
+  }
+ }
+}

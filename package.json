@@ -1,0 +1,27 @@
+{
+  "name": "rifa-solidaria",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "packageManager": "pnpm@10.17.1",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --configLoader native",
+    "build": "tsc -b && vite build --configLoader native",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run tests/domain.test.ts --configLoader native --cache=false",
+    "test:rules": "pnpm dlx firebase-tools@14 emulators:exec --only firestore --project demo-rifa 'pnpm exec vitest run tests/rules.test.ts --configLoader native --cache=false'"
+  },
+  "dependencies": {
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7",
+    "typescript": "6.0.3",
+    "vite": "8.2.2",
+    "vitest": "5.0.0",
+    "@firebase/rules-unit-testing": "5.0.0",
+    "firebase": "12.6.0"
+  }
+}
